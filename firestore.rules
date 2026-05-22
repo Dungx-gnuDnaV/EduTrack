@@ -1,0 +1,327 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 0.1 Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function getUserData() {
+      return get(/databases/$(database)/documents/app_accounts/$(request.auth.token.email.lower())).data;
+    }
+    function hasPermission(perm) {
+      return isSignedIn() && (
+        isAdmin() || 
+        (
+          exists(/databases/$(database)/documents/app_accounts/$(request.auth.token.email.lower())) ? (
+            getUserData().get(['permissions', perm], false) == true ||
+            getUserData().get(['permissions', 'fullAccess'], false) == true
+          ) : (
+            exists(/databases/$(database)/documents/role_configs/guest) && (
+              get(/databases/$(database)/documents/role_configs/guest).data.permissions.get(perm, false) == true ||
+              get(/databases/$(database)/documents/role_configs/guest).data.permissions.get('fullAccess', false) == true
+            )
+          )
+        )
+      );
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email.lower() in [
+          "nguyenvandung19112010@gmail.com"
+        ] || 
+        (exists(/databases/$(database)/documents/app_accounts/$(request.auth.token.email.lower())) && 
+         getUserData().role == 'board')
+      );
+    }
+    function verifiedAdmin() {
+      return isAdmin() && request.auth.token.email_verified == true;
+    }
+    // Updated isValidId to be more robust for match variables
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+
+    // Public Rules FIRST
+    match /rules/{ruleId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /settings/school_config {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Entity Validation Helpers
+    function isValidStudent(data) {
+      return data.keys().hasAll(['name']) &&
+             data.name is string && data.name.size() > 0;
+    }
+
+    function isValidClass(data) {
+      return data.keys().hasAll(['name']) &&
+             data.name is string && data.name.size() > 0;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['studentId', 'timestamp', 'type', 'verified', 'method', 'status']) &&
+             data.studentId is string &&
+             data.timestamp == request.time &&
+             data.type in ['check-in', 'check-out'] &&
+             data.verified is bool &&
+             data.method in ['rfid', 'manual', 'face-id', 'card'] &&
+             data.status in ['on-time', 'late', 'absent'];
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['type', 'studentId', 'message', 'timestamp', 'status']) &&
+             data.studentId is string &&
+             data.type in ['late', 'present', 'absent', 'bonus', 'violation'] &&
+             data.timestamp == request.time &&
+             data.message is string &&
+             data.status in ['unread', 'read'] &&
+             (data.get('studentName', null) == null || data.studentName is string);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['studentId', 'studentName', 'parentContact', 'message', 'type', 'status', 'timestamp']) &&
+             data.studentId is string &&
+             data.studentName is string &&
+             data.parentContact is string &&
+             data.message is string &&
+             data.type in ['late', 'present', 'absent', 'bonus', 'violation'] &&
+             data.status in ['sending', 'sent', 'failed'] &&
+             data.timestamp == request.time;
+    }
+
+    function isValidConductRecord(data) {
+      return data.keys().hasAll(['classId', 'className', 'ruleId', 'points', 'type', 'timestamp', 'reportedBy', 'periodId', 'monthId', 'yearId']) &&
+             data.classId is string &&
+             data.className is string &&
+             data.ruleId is string &&
+             data.points is number &&
+             data.type in ['bonus', 'penalty'] &&
+             data.timestamp == request.time &&
+             data.reportedBy is string &&
+             data.periodId is string &&
+             data.monthId is string &&
+             data.yearId is string &&
+             (data.get('studentId', null) == null || data.studentId is string) &&
+             (data.get('studentName', null) == null || data.studentName is string) &&
+             (data.get('description', null) == null || data.description is string);
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll(['studentId', 'studentName', 'classId', 'className', 'type', 'date', 'status', 'reason', 'timestamp', 'updatedAt', 'reportedBy']) &&
+             data.studentId is string &&
+             data.studentName is string &&
+             data.classId is string &&
+             data.className is string &&
+             data.type in ['late', 'absence'] &&
+             data.date is string &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.reason is string &&
+             data.timestamp == request.time &&
+             data.updatedAt == request.time &&
+             data.reportedBy is string;
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll(['url', 'order', 'createdAt']) &&
+             data.url is string &&
+             data.order is number &&
+             data.createdAt == request.time;
+    }
+
+    function isValidBannerSettings(data) {
+      return data.keys().hasAll(['interval', 'transitionDuration', 'bottomFadeHeight', 'brightness', 'imageFit', 'height', 'overlayIntensity']) &&
+             data.interval is number &&
+             data.transitionDuration is number &&
+             data.bottomFadeHeight is number &&
+             data.brightness is number &&
+             data.imageFit is string &&
+             data.height is number &&
+             data.overlayIntensity is number;
+    }
+
+    function isValidCountdown(data) {
+      return data.keys().hasAll(['title', 'subtitle', 'targetDate', 'isVisible', 'themeColor', 'accentColor', 'bgColor', 'bgOpacity', 'bgImageOpacity', 'position', 'size', 'showStatus', 'statusText', 'glowIntensity', 'labels']) &&
+             data.title is string &&
+             data.subtitle is string &&
+             data.targetDate is string &&
+             data.isVisible is bool &&
+             data.themeColor is string &&
+             data.accentColor is string &&
+             data.bgColor is string &&
+             data.bgOpacity is number &&
+             data.bgImageOpacity is number &&
+             data.position is string &&
+             data.size is string &&
+             data.showStatus is bool &&
+             data.statusText is string &&
+             data.glowIntensity is number &&
+             data.labels is map &&
+             (data.get('updatedAt', null) == null || data.updatedAt == request.time || data.updatedAt is timestamp);
+    }
+
+    function isValidNavbarButton(data) {
+      return data.keys().hasAll(['label', 'link', 'isVisible']) &&
+             data.label is string &&
+             data.link is string &&
+             data.isVisible is bool &&
+             (data.get('updatedAt', null) == null || data.updatedAt == request.time || data.updatedAt is timestamp);
+    }
+
+    function isValidAppAccount(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status']) &&
+             data.email is string &&
+             data.displayName is string &&
+             data.role in ['board', 'teacher', 'student', 'guest'] &&
+             data.status in ['active', 'suspended'] &&
+             (data.get('rfid', null) == null || data.rfid is string) &&
+             (data.get('password', null) == null || data.password is string) &&
+             (data.get('class', null) == null || data.class is string) &&
+             (data.get('birthday', null) == null || data.birthday is string) &&
+             (data.get('hometown', null) == null || data.hometown is string) &&
+             (data.get('permissions', null) == null || data.permissions is map);
+    }
+
+    // 1.2 Leave Requests
+    match /leave_requests/{requestId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidLeaveRequest(incoming());
+      allow update: if isSignedIn() && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'type', 'date', 'reason', 'updatedAt', 'reportedBy'])) ||
+        (existing().status == 'pending' && (request.auth.token.email.lower() == existing().reportedBy.lower() || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'date', 'type', 'updatedAt']))
+      );
+      allow delete: if isAdmin() || (isSignedIn() && existing().status == 'pending' && request.auth.token.email.lower() == existing().reportedBy.lower());
+    }
+
+    match /app_accounts/{accountId} {
+      allow read: if isSignedIn() && (request.auth.token.email.lower() == accountId.lower() || hasPermission('canManageSettings'));
+      allow write: if hasPermission('canManageSettings');
+    }
+
+    match /role_configs/{roleId} {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings');
+    }
+
+    // 2. Students
+    match /students/{studentId} {
+      allow read: if hasPermission('canViewClassesOverview');
+      allow create: if hasPermission('canEditInfo') && isValidStudent(incoming());
+      allow update: if hasPermission('canEditInfo') && isValidStudent(incoming());
+      allow delete: if hasPermission('canManageClasses');
+    }
+
+    // Classes, Banners, Conduct
+    match /classes/{classId} {
+      allow read: if hasPermission('canViewClassesOverview');
+      allow write: if hasPermission('canManageClasses');
+    }
+    match /home_banners/{bannerId} {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings');
+    }
+    match /home_banner_settings/global {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings');
+    }
+    match /home_countdown/global {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings') && isValidCountdown(incoming());
+    }
+    match /home_config/{configId} {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings') && (
+        (configId == 'navbar_button' && isValidNavbarButton(incoming())) ||
+        isAdmin()
+      );
+    }
+    match /conductRecords/{recordId} {
+      allow read: if hasPermission('canViewRules');
+      allow write: if hasPermission('canViewRules');
+    }
+
+    // Connection Test Document
+    match /test/connection {
+      allow read: if false;
+    }
+
+    // School Settings (Other)
+    match /settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if hasPermission('canManageSettings');
+    }
+
+    // 3. Attendance
+    match /attendance/{recordId} {
+      allow read: if isSignedIn();
+      allow create: if hasPermission('canAttendance') && isValidAttendance(incoming()) &&
+                    exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if false; 
+      allow delete: if hasPermission('canAttendance');
+    }
+
+    // 4. Alerts
+    match /alerts/{alertId} {
+      allow read: if isSignedIn();
+      allow create: if hasPermission('canAttendance') && isValidAlert(incoming());
+      allow update: if isSignedIn() && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+      );
+      allow delete: if hasPermission('canAttendance');
+    }
+
+    // 5. Notifications
+    match /notifications/{notifId} {
+      allow read: if isSignedIn();
+      allow create: if hasPermission('canAttendance') && isValidNotification(incoming());
+      allow update: if isSignedIn() && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+      );
+      allow delete: if hasPermission('canAttendance');
+    }
+
+    // 6. System Config
+    match /system/{document=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // 7. Site Config
+    match /siteConfig/{document=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 8. Online Users (Presence)
+    match /online_users/{uid} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // 9. School Communications
+    match /announcements/{annId} {
+      allow read: if isSignedIn(); // Public announcements
+      allow write: if hasPermission('canManageSettings');
+    }
+
+    match /events/{eventId} {
+      allow read: if isSignedIn(); // Public events
+      allow write: if hasPermission('canManageSettings');
+    }
+  }
+}

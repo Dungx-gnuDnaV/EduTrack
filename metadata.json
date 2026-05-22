@@ -1,0 +1,10 @@
+{
+  "name": "Hệ thống Quản lý Điểm danh THPT Yên Thành 3",
+  "description": "Hệ thống quản lý điểm danh và nề nếp học sinh thông minh tích hợp AI.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
